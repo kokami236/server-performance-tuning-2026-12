@@ -20,7 +20,7 @@ func NewServer(params *ServerParams) *http.Server {
 	params.Service.Register(mux)
 
 	var handler http.Handler = mux
-	handler = xray.Handler(xray.NewFixedSegmentNamer("wsperfr-{kokami236}"), handler)
+	handler = xray.Handler(xray.NewFixedSegmentNamer("wsperfr-kokami236"), handler)
 	handler = newCompressor(compressLevel)(handler)
 	handler = newCORS(handler)
 	return &http.Server{
