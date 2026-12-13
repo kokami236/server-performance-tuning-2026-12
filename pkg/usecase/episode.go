@@ -3,6 +3,8 @@ package usecase
 import (
 	"context"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/CyberAgentHack/server-performance-tuning-2026-12/pkg/entity"
 	"github.com/CyberAgentHack/server-performance-tuning-2026-12/pkg/errcode"
 	"github.com/CyberAgentHack/server-performance-tuning-2026-12/pkg/external"
@@ -37,24 +39,24 @@ func (u *UsecaseImpl) ListEpisodes(ctx context.Context, req *ListEpisodesRequest
 		return nil, errcode.New(err)
 	}
 	seriesIDs := make([]string, 0, len(episodes))
-seasonIDs := make([]string, 0, len(episodes))
+	seasonIDs := make([]string, 0, len(episodes))
 
-for _, e := range episodes {
-    seriesIDs = append(seriesIDs, e.SeriesID)
-    if e.SeasonID != nil {
-        seasonIDs = append(seasonIDs, *e.SeasonID)
-    }
-}
+	for _, e := range episodes {
+		seriesIDs = append(seriesIDs, e.SeriesID)
+		if e.SeasonID != nil {
+			seasonIDs = append(seasonIDs, *e.SeasonID)
+		}
+	}
 
-series, err := u.db.Series.BatchGet(ctx, seriesIDs)
-if err != nil {
-    return nil, errcode.New(err)
-}
+	series, err := u.db.Series.BatchGet(ctx, seriesIDs)
+	if err != nil {
+		return nil, errcode.New(err)
+	}
 
-seasons, err := u.db.Season.BatchGet(ctx, seasonIDs)
-if err != nil {
-    return nil, errcode.New(err)
-}
+	seasons, err := u.db.Season.BatchGet(ctx, seasonIDs)
+	if err != nil {
+		return nil, errcode.New(err)
+	}
 
 	// series := make(entity.SeriesMulti, 0, len(episodes))
 	// for i := range episodes {
@@ -78,19 +80,47 @@ if err != nil {
 	// }
 
 	episodeIDs := episodes.IDs()
-	ads, err := u.external.ListAds(ctx, episodeIDs)
-	if err != nil {
+	var ads []external.Ad
+	var views []external.View
+	var recs []external.Recommendation
+
+	g, gctx := errgroup.WithContext(ctx)
+
+	// 3本を同時に呼ぶ
+	g.Go(func() (err error) {
+		ads, err = u.external.ListAds(gctx, episodeIDs)
+		return err
+	})
+
+	g.Go(func() (err error) {
+		views, err = u.external.ListViews(gctx, episodeIDs)
+		return err
+	})
+
+	g.Go(func() (err error) {
+		recs, err = u.external.ListRecommendations(gctx, episodeIDs)
+		return err
+	})
+
+	if err := g.Wait(); err != nil {
 		return nil, errcode.New(err)
 	}
-	views, err := u.external.ListViews(ctx, episodeIDs)
-	if err != nil {
-		return nil, errcode.New(err)
-	}
-	recs, err := u.external.ListRecommendations(ctx, episodeIDs)
-	if err != nil {
-		return nil, errcode.New(err)
-	}
+
+	// 結果を使うのはWaitのあと
 	external.MergeIntoEpisodes(episodes, ads, views, recs)
+	// ads, err := u.external.ListAds(ctx, episodeIDs)
+	// if err != nil {
+	// 	return nil, errcode.New(err)
+	// }
+	// views, err := u.external.ListViews(ctx, episodeIDs)
+	// if err != nil {
+	// 	return nil, errcode.New(err)
+	// }
+	// recs, err := u.external.ListRecommendations(ctx, episodeIDs)
+	// if err != nil {
+	// 	return nil, errcode.New(err)
+	// // }
+	// external.MergeIntoEpisodes(episodes, ads, views, recs)
 
 	_ = u.external.SendViewEvents(ctx, episodeIDs)
 
